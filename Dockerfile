@@ -1,0 +1,63 @@
+ARG PYTHON_VERSION="3.14"
+ARG USER_NAME="app-user"
+ARG USER_HOME="/home/$USER_NAME"
+ARG USER_LOCAL="$USER_HOME/.local"
+ARG USER_LOCAL_BIN="$USER_LOCAL/bin"
+ARG DJANGO_DB_DIR="/var/app/data/db"
+ARG DJANGO_STATIC_DIR="/var/app/data/static"
+ARG DJANGO_MEDIA_DIR="/var/app/data/media"
+
+FROM alpine:3.14 AS uv-installer
+ARG USER_NAME
+ARG USER_LOCAL_BIN
+ENV PATH="$USER_LOCAL_BIN:$PATH"
+RUN addgroup -S $USER_NAME-group && adduser -S $USER_NAME -G $USER_NAME-group
+
+RUN apk add --no-cache curl
+
+USER $USER_NAME
+RUN curl -LsSf https://astral.sh/uv/install.sh | sh
+
+FROM alpine:3.14 AS python-installer
+ARG USER_NAME
+ARG USER_HOME
+ARG USER_LOCAL
+ARG USER_LOCAL_BIN
+ARG PYTHON_VERSION
+RUN addgroup -S $USER_NAME-group && adduser -S $USER_NAME -G $USER_NAME-group
+
+COPY --from=uv-installer $USER_LOCAL $USER_LOCAL
+RUN chown $USER_NAME:$USER_NAME-group $USER_HOME -R
+USER $USER_NAME
+ENV PATH="$USER_LOCAL_BIN:$PATH"
+RUN uv python install $PYTHON_VERSION
+
+FROM alpine:3.14 AS app-setup
+ARG USER_NAME
+ARG USER_HOME
+ARG USER_LOCAL
+ARG USER_LOCAL_BIN
+ARG DJANGO_DB_DIR
+ARG DJANGO_STATIC_DIR
+ARG DJANGO_MEDIA_DIR
+ENV PATH="$USER_LOCAL_BIN:$PATH"
+ENV DJANGO_DB_DIR="$DJANGO_DB_DIR"
+ENV DJANGO_STATIC_DIR="$DJANGO_STATIC_DIR"
+ENV DJANGO_MEDIA_DIR="$DJANGO_MEDIA_DIR"
+RUN addgroup -S $USER_NAME-group && adduser -S $USER_NAME -G $USER_NAME-group
+RUN mkdir -p $DJANGO_DB_DIR
+RUN mkdir -p $DJANGO_STATIC_DIR
+RUN mkdir -p $DJANGO_MEDIA_DIR
+
+WORKDIR /opt/app
+COPY --from=python-installer $USER_LOCAL $USER_LOCAL
+RUN chown $USER_NAME:$USER_NAME-group $USER_HOME -R
+RUN chown $USER_NAME:$USER_NAME-group $DJANGO_DB_DIR -R
+RUN chown $USER_NAME:$USER_NAME-group $DJANGO_STATIC_DIR -R
+RUN chown $USER_NAME:$USER_NAME-group $DJANGO_MEDIA_DIR -R
+COPY . .
+RUN uv sync --no-default-groups --group prod
+
+USER $USER_NAME
+WORKDIR /opt/app
+ENTRYPOINT ["./entrypoint.sh"]
